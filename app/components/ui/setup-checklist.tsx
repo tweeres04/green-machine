@@ -1,25 +1,43 @@
 import { Link } from '@remix-run/react'
-import { Circle, CircleCheck, UserPlus } from 'lucide-react'
+import { UserPlus } from 'lucide-react'
 import { ReactNode } from 'react'
 import { Button } from '~/components/ui/button'
+import { Checkbox } from '~/components/ui/checkbox'
 
 function ChecklistItem({
 	done,
+	to,
 	children,
 }: {
 	done: boolean
+	to?: string
 	children: ReactNode
 }) {
-	return (
-		<li className="flex items-start gap-2">
-			{done ? (
-				<CircleCheck className="size-5 shrink-0 mt-1" />
-			) : (
-				<Circle className="size-5 shrink-0 mt-1 opacity-40" />
-			)}
+	const content = (
+		<>
+			{/* A status marker, not a control. People kept clicking it, so the
+			    click passes through to the row's link instead of dead-ending */}
+			<Checkbox
+				checked={done}
+				tabIndex={-1}
+				aria-hidden
+				className="mt-1 pointer-events-none"
+			/>
 			<span className={done ? 'line-through opacity-70' : undefined}>
 				{children}
 			</span>
+		</>
+	)
+
+	return (
+		<li>
+			{to ? (
+				<Link to={to} className="flex items-start gap-2">
+					{content}
+				</Link>
+			) : (
+				<div className="flex items-start gap-2">{content}</div>
+			)}
 		</li>
 	)
 }
@@ -49,21 +67,22 @@ export function SetupChecklist({
 		<div className="space-y-3">
 			<h2 className="text-2xl">Get your team set up</h2>
 			<ul className="space-y-2">
-				<ChecklistItem done={hasTeammates}>
-					<Link to={`/${teamSlug}/players`} className="underline">
-						{addPlayersLabel}
-					</Link>
+				<ChecklistItem done={hasTeammates} to={`/${teamSlug}/players`}>
+					<span className="underline">{addPlayersLabel}</span>
 				</ChecklistItem>
-				<ChecklistItem done={hasFutureGame}>
-					<Link to={`/${teamSlug}/games`} className="underline">
+				<ChecklistItem done={hasFutureGame} to={`/${teamSlug}/games`}>
+					<span className="underline">
 						Add your next game or import your schedule
-					</Link>{' '}
+					</span>{' '}
 					(optional, shows your next game with the weather)
 				</ChecklistItem>
-				<ChecklistItem done={hasCustomizedSettings}>
-					<Link to={`/${teamSlug}/settings`} className="underline">
+				<ChecklistItem
+					done={hasCustomizedSettings}
+					to={`/${teamSlug}/settings`}
+				>
+					<span className="underline">
 						Pick your color and location in settings
-					</Link>{' '}
+					</span>{' '}
 					(optional, location adds weather to your games)
 				</ChecklistItem>
 				<ChecklistItem done={false}>
