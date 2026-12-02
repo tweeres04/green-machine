@@ -32,7 +32,7 @@ import {
 	DropdownMenuTrigger,
 } from '~/components/ui/dropdown-menu'
 import More from '~/components/ui/icons/more'
-import { CircleCheck, LoaderCircle, UserPlus } from 'lucide-react'
+import { CircleCheck, LoaderCircle, Trophy, UserPlus } from 'lucide-react'
 import { captureException } from '@sentry/remix'
 import {
 	Popover,
@@ -127,13 +127,13 @@ export async function loader({
 export default function EditTeam() {
 	const { team, adminUserIds, userId } = useLoaderData<typeof loader>()
 	const { id, players } = team
-	const formRef = useRef<HTMLFormElement>(null)
 	const nameInputRef = useRef<HTMLInputElement>(null)
 	const fetcher = useFetcher()
 	const addPlayerFetcher = useFetcher<typeof addPlayerAction>()
 	// Lives in state (not read straight off fetcher.data) so closing the
 	// dialog clears it and it doesn't greet you again next time you open it
 	const [addedPlayerName, setAddedPlayerName] = useState<string | null>(null)
+	const [newPlayerName, setNewPlayerName] = useState('')
 
 	const [changeImageDialog, setChangeImageDialog] = useState<Player | null>(
 		null
@@ -176,6 +176,14 @@ export default function EditTeam() {
 		p.userInvites.some((ui) => ui.userId === userId && ui.acceptedAt)
 	)
 
+	// New teams start with the creator on the roster, so wait for someone
+	// else before pointing back to the leaderboard. Gone once stats exist,
+	// since by then they've found where stats go
+	const showAddStatsNudge =
+		players.some(
+			(p) => !p.userInvites.some((ui) => ui.userId === userId && ui.acceptedAt)
+		) && players.every((p) => p.statEntries.length === 0)
+
 	// Clear the add player form after each save, confirm who was added,
 	// and put the cursor back in the name field for the next player
 	useEffect(() => {
@@ -184,7 +192,7 @@ export default function EditTeam() {
 			addPlayerFetcher.data !== undefined
 		) {
 			setAddedPlayerName(addPlayerFetcher.data.name)
-			formRef.current?.reset()
+			setNewPlayerName('')
 			nameInputRef.current?.focus()
 		}
 	}, [addPlayerFetcher.state, addPlayerFetcher.data])
@@ -197,6 +205,7 @@ export default function EditTeam() {
 					onOpenChange={(open) => {
 						if (!open) {
 							setAddedPlayerName(null)
+							setNewPlayerName('')
 						}
 					}}
 				>
@@ -222,11 +231,16 @@ export default function EditTeam() {
 							method="post"
 							action={`/teams/${id}/players`}
 							className="space-y-3"
-							ref={formRef}
 						>
 							<div>
 								<label htmlFor="name_input">Name</label>
-								<Input name="name" id="name_input" ref={nameInputRef} />
+								<Input
+									name="name"
+									id="name_input"
+									ref={nameInputRef}
+									value={newPlayerName}
+									onChange={(e) => setNewPlayerName(e.target.value)}
+								/>
 							</div>
 							<DialogFooter>
 								<DialogClose asChild>
@@ -234,12 +248,29 @@ export default function EditTeam() {
 										Close
 									</Button>
 								</DialogClose>
-								<Button type="submit">Save</Button>
+								<Button type="submit" disabled={newPlayerName.trim() === ''}>
+									Save
+								</Button>
 							</DialogFooter>
 						</addPlayerFetcher.Form>
 					</DialogContent>
 				</Dialog>
 			</div>
+			{showAddStatsNudge ? (
+				<Alert>
+					<AlertDescription className="space-y-3">
+						<p className="font-semibold">
+							You've got players! Head back to the leaderboard to add stats.
+						</p>
+						<Button asChild variant="secondary">
+							<Link to={`/${team.slug}`}>
+								<Trophy />
+								Back to leaderboard
+							</Link>
+						</Button>
+					</AlertDescription>
+				</Alert>
+			) : null}
 			{players.length === 0 ? (
 				<p>
 					No players yet. Add your first player to get the leaderboard going.
