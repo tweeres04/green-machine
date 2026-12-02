@@ -101,6 +101,8 @@ import { TeamColorContext } from '~/lib/teamColorContext'
 import mixpanel from 'mixpanel-browser'
 import { Checkbox } from '~/components/ui/checkbox'
 import { StatsDialog } from '~/components/ui/stats-dialog'
+import { BackToLeaderboardAlert } from '~/components/ui/back-to-leaderboard-alert'
+import { getGamesWithStatsCount } from '~/lib/getGamesWithStatsCount'
 import { RsvpForm } from '~/components/ui/rsvp-form'
 import { GoogleIcon } from '~/components/ui/google-icon'
 import { AppleIcon } from '~/components/ui/apple-icon'
@@ -878,7 +880,10 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 		throw new Response('Team not found', { status: 404 })
 	}
 
-	const userHasAccessToTeam = await hasAccessToTeam(user, team.id)
+	const [userHasAccessToTeam, gamesWithStatsCount] = await Promise.all([
+		hasAccessToTeam(user, team.id),
+		getGamesWithStatsCount(team.id),
+	])
 
 	const player = user
 		? team.players.find((player) =>
@@ -925,6 +930,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 		seasons: team.seasons,
 		season,
 		weatherData: weatherDataPromise,
+		gamesWithStatsCount,
 	})
 }
 
@@ -1304,8 +1310,15 @@ export function GameCard({
 }
 
 export default function Games() {
-	const { team, userHasAccessToTeam, player, season, seasons, weatherData } =
-		useLoaderData<typeof loader>()
+	const {
+		team,
+		userHasAccessToTeam,
+		player,
+		season,
+		seasons,
+		weatherData,
+		gamesWithStatsCount,
+	} = useLoaderData<typeof loader>()
 	const [newGameModal, setNewGameModal] = useState(false)
 	const [importScheduleModal, setImportScheduleModal] = useState(false)
 
@@ -1368,6 +1381,21 @@ export default function Games() {
 					<SeasonDropdown seasons={seasons} season={season} />
 				)}
 			</div>
+			{/* Same exit as the leaderboard's setup checklist: gone once any
+			    game has stats, since by then they've found where stats go */}
+			{userHasAccessToTeam && gamesWithStatsCount === 0 ? (
+				pastGames.length > 0 ? (
+					<BackToLeaderboardAlert teamSlug={team.slug}>
+						You've got a past game! Head back to the leaderboard to add stats to
+						it.
+					</BackToLeaderboardAlert>
+				) : nextGame ? (
+					<BackToLeaderboardAlert teamSlug={team.slug}>
+						Your next game is on the schedule! After it's played, add stats from
+						the leaderboard.
+					</BackToLeaderboardAlert>
+				) : null
+			) : null}
 			{team.games.length > 0 ? (
 				<>
 					<div className="space-y-10">

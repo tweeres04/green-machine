@@ -32,7 +32,7 @@ import {
 	DropdownMenuTrigger,
 } from '~/components/ui/dropdown-menu'
 import More from '~/components/ui/icons/more'
-import { CircleCheck, LoaderCircle, Trophy, UserPlus } from 'lucide-react'
+import { CircleCheck, LoaderCircle, UserPlus } from 'lucide-react'
 import { captureException } from '@sentry/remix'
 import {
 	Popover,
@@ -40,6 +40,7 @@ import {
 	PopoverTrigger,
 } from '~/components/ui/popover'
 import { Alert, AlertDescription } from '~/components/ui/alert'
+import { BackToLeaderboardAlert } from '~/components/ui/back-to-leaderboard-alert'
 import type { action as addPlayerAction } from './teams.$teamId.players'
 
 export const meta: MetaFunction = ({ data }: MetaArgs) => {
@@ -257,19 +258,9 @@ export default function EditTeam() {
 				</Dialog>
 			</div>
 			{showAddStatsNudge ? (
-				<Alert>
-					<AlertDescription className="space-y-3">
-						<p className="font-semibold">
-							You've got players! Head back to the leaderboard to add stats.
-						</p>
-						<Button asChild variant="secondary">
-							<Link to={`/${team.slug}`}>
-								<Trophy />
-								Back to leaderboard
-							</Link>
-						</Button>
-					</AlertDescription>
-				</Alert>
+				<BackToLeaderboardAlert teamSlug={team.slug}>
+					You've got players! Head back to the leaderboard to add stats.
+				</BackToLeaderboardAlert>
 			) : null}
 			{players.length === 0 ? (
 				<p>
