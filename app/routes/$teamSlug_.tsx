@@ -41,7 +41,7 @@ import { Input } from '~/components/ui/input'
 import Nav from '~/components/ui/nav'
 import { DemoCtaBar } from '~/components/ui/demo-cta-bar'
 import { authenticator, hasAccessToTeam } from '~/lib/auth.server'
-import { useEffect, useState, useRef } from 'react'
+import { ReactNode, useEffect, useState, useRef } from 'react'
 import Trash from '~/components/ui/icons/trash'
 import { DialogDescription } from '@radix-ui/react-dialog'
 import { teamHasActiveSubscription } from '~/lib/teamHasActiveSubscription'
@@ -85,7 +85,10 @@ import { ogImageVersion } from '~/lib/og-image-version.server'
 import { slugEquals } from '~/lib/team-slug.server'
 import { getStatEmoji, oncePerGameStatTypes, statLabel } from '~/lib/stat-types'
 import { TrialStatus } from '~/components/ui/trial-status'
-import { SetupChecklist } from '~/components/ui/setup-checklist'
+import {
+	ChecklistButtonItem,
+	SetupChecklist,
+} from '~/components/ui/setup-checklist'
 import { AddToHomeScreenCard } from '~/components/ui/add-to-home-screen-card'
 
 export const meta: MetaFunction = ({ data }: MetaArgs) => {
@@ -830,12 +833,15 @@ function AddStatsButton({
 	games,
 	label,
 	statEmoji,
+	renderTrigger,
 }: {
 	teamId: number
 	players: PlayerWithStats[]
 	games: Game[]
 	label?: string
 	statEmoji: Record<string, string>
+	// Swaps the button for another trigger, like the setup checklist's row
+	renderTrigger?: (openDialog: () => void) => ReactNode
 }) {
 	const datepickerTimestampString = () => formatISO(new Date()).slice(0, 16) // Chop off offset and seconds
 
@@ -1021,18 +1027,24 @@ function AddStatsButton({
 		)
 	}
 
+	function openDialog() {
+		setDialogOpen(true)
+		mixpanel.track('open add stats dialog')
+	}
+
 	return (
 		<Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-			<Button
-				size={label ? 'default' : 'icon'}
-				aria-label={label ? undefined : 'Add stats'}
-				onClick={() => {
-					setDialogOpen(true)
-					mixpanel.track('open add stats dialog')
-				}}
-			>
-				<Add /> {label}
-			</Button>
+			{renderTrigger ? (
+				renderTrigger(openDialog)
+			) : (
+				<Button
+					size={label ? 'default' : 'icon'}
+					aria-label={label ? undefined : 'Add stats'}
+					onClick={openDialog}
+				>
+					<Add /> {label}
+				</Button>
+			)}
 			<DialogContent className="flex flex-col h-dvh max-h-none w-dvw max-w-none sm:h-auto sm:max-h-[95dvh] sm:w-[92dvw] sm:max-w-lg">
 				<DialogHeader>
 					<DialogTitle>Add stats</DialogTitle>
@@ -1453,25 +1465,22 @@ export default function Home() {
 		(g) => g.timestamp && isFuture(g.timestamp)
 	)[0]
 
+	const hasTeammates = players.some((p) => p.id !== player?.id)
+	// Gone once the required steps are done, or at 2 games with stats for
+	// teams that never schedule ahead. By then they know the app, and the
+	// trial status takes this spot
+	const showSetupChecklist =
+		userHasAccessToTeam &&
+		gamesWithStatsCount < 2 &&
+		!(hasTeammates && gamesWithStatsCount > 0 && nextGame)
+
 	return (
 		<>
 			<Nav title={team.name} team={team} />
-			{/* The setup checklist owns this spot until the first stats are
-			    logged. The trial pitch waits until 2 of 3 free games so the
-			    first save stays a celebration, not a sell */}
-			{userHasAccessToTeam && gamesWithStatsCount === 0 ? (
-				<SetupChecklist
-					teamSlug={team.slug}
-					hasTeammates={players.some((p) => p.id !== player?.id)}
-					userIsPlayer={Boolean(player)}
-					hasFutureGame={Boolean(nextGame)}
-					hasCustomizedSettings={
-						team.color !== 'gray' || Boolean(team.location)
-					}
-				/>
-			) : null}
 			{/* Celebration card fills the gap between first and second game,
-			    keeping the share nudge alive until the trial pitch arrives */}
+			    keeping the share nudge alive until the trial pitch arrives.
+			    It sits above the checklist when both show, since sharing is
+			    the best next move right after the first stats */}
 			{userHasAccessToTeam && gamesWithStatsCount === 1 ? (
 				<Alert>
 					<AlertDescription className="space-y-3">
@@ -1487,6 +1496,35 @@ export default function Home() {
 						/>
 					</AlertDescription>
 				</Alert>
+			) : null}
+			{/* The trial pitch waits until 2 of 3 free games so the first save
+			    stays a celebration, not a sell */}
+			{showSetupChecklist ? (
+				<SetupChecklist
+					teamSlug={team.slug}
+					hasTeammates={hasTeammates}
+					userIsPlayer={Boolean(player)}
+					hasFutureGame={Boolean(nextGame)}
+					hasCustomizedSettings={
+						team.color !== 'gray' || Boolean(team.location)
+					}
+					addStatsItem={
+						<AddStatsButton
+							teamId={team.id}
+							players={players}
+							games={team.games}
+							statEmoji={statEmoji}
+							renderTrigger={(openDialog) => (
+								<ChecklistButtonItem
+									done={gamesWithStatsCount > 0}
+									onClick={openDialog}
+									label="Add stats from your most recent game"
+									note="(or after your first game, if you haven't played yet)"
+								/>
+							)}
+						/>
+					}
+				/>
 			) : null}
 			{gamesWithStatsCount >= 2 ? (
 				<TrialStatus

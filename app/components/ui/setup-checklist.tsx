@@ -60,6 +60,39 @@ function ChecklistItem({
 	)
 }
 
+// For rows whose action is a click rather than a link
+export function ChecklistButtonItem({
+	done,
+	onClick,
+	label,
+	note,
+}: {
+	done: boolean
+	onClick: () => void
+	label: string
+	note: string
+}) {
+	return (
+		<li className={done ? 'opacity-40' : undefined}>
+			{/* The button stretches over the whole row, since the checkbox is a
+			    button too and can't sit inside another one */}
+			<div className="relative flex items-start gap-2">
+				<ChecklistMarker done={done} />
+				<span>
+					<button
+						type="button"
+						className="underline text-left after:absolute after:inset-0"
+						onClick={onClick}
+					>
+						{label}
+					</button>{' '}
+					{note}
+				</span>
+			</div>
+		</li>
+	)
+}
+
 function HomeScreenChecklistItem() {
 	const installPrompt = useSyncExternalStore(
 		subscribeToInstallPrompt,
@@ -107,66 +140,59 @@ function HomeScreenChecklistItem() {
 	}
 
 	return (
-		<li>
-			{/* The button stretches over the whole row, since the checkbox is a
-			    button too and can't sit inside another one */}
-			<div className="relative flex items-start gap-2">
-				<ChecklistMarker done={false} />
-				<span>
-					<button
-						type="button"
-						className="underline text-left after:absolute after:inset-0"
-						onClick={() => {
-							if (installPrompt) {
-								installPrompt.prompt()
-								installPrompt.userChoice.then(({ outcome }) => {
-									mixpanel.track('click add to home screen', {
-										outcome,
-										source: 'setup checklist',
-									})
-									setPromptOutcome(outcome)
-								})
-							} else {
-								setIosStepsOpen(true)
-							}
-						}}
-					>
-						Add TeamStats to your home screen
-					</button>{' '}
-					{note}
-				</span>
-			</div>
-			<Dialog open={iosStepsOpen} onOpenChange={setIosStepsOpen}>
-				<DialogContent>
-					<DialogHeader>
-						<DialogTitle>Add TeamStats to your home screen</DialogTitle>
-					</DialogHeader>
-					<IosAddToHomeScreenSteps />
-					<DialogFooter>
-						<DialogClose asChild>
-							<Button>Got it</Button>
-						</DialogClose>
-					</DialogFooter>
-				</DialogContent>
-			</Dialog>
-		</li>
+		<Dialog open={iosStepsOpen} onOpenChange={setIosStepsOpen}>
+			<ChecklistButtonItem
+				done={false}
+				onClick={() => {
+					if (installPrompt) {
+						installPrompt.prompt()
+						installPrompt.userChoice.then(({ outcome }) => {
+							mixpanel.track('click add to home screen', {
+								outcome,
+								source: 'setup checklist',
+							})
+							setPromptOutcome(outcome)
+						})
+					} else {
+						setIosStepsOpen(true)
+					}
+				}}
+				label="Add TeamStats to your home screen"
+				note={note}
+			/>
+			<DialogContent>
+				<DialogHeader>
+					<DialogTitle>Add TeamStats to your home screen</DialogTitle>
+				</DialogHeader>
+				<IosAddToHomeScreenSteps />
+				<DialogFooter>
+					<DialogClose asChild>
+						<Button>Got it</Button>
+					</DialogClose>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
 	)
 }
 
-// Shows until the first stats are logged, then TrialStatus takes over that
-// spot. The last item is the exit condition, so it's never seen checked
+// Centered on getting stats from the most recent game in, then the next
+// game on the schedule. The leaderboard decides when it goes away
 export function SetupChecklist({
 	teamSlug,
 	hasTeammates,
 	userIsPlayer,
 	hasFutureGame,
 	hasCustomizedSettings,
+	addStatsItem,
 }: {
 	teamSlug: string
 	hasTeammates: boolean
 	userIsPlayer: boolean
 	hasFutureGame: boolean
 	hasCustomizedSettings: boolean
+	// The add stats dialog lives in the leaderboard route, so it passes in
+	// the row that opens it
+	addStatsItem: ReactNode
 }) {
 	// A creator who added themselves can already track their own stats, so
 	// the ask shifts to rounding out the roster
@@ -181,11 +207,12 @@ export function SetupChecklist({
 				<ChecklistItem done={hasTeammates} to={`/${teamSlug}/players`}>
 					<span className="underline">{addPlayersLabel}</span>
 				</ChecklistItem>
+				{addStatsItem}
 				<ChecklistItem done={hasFutureGame} to={`/${teamSlug}/games`}>
 					<span className="underline">
 						Add your next game or import your schedule
 					</span>{' '}
-					(optional, shows your next game with the weather)
+					(shows your next game here with the weather)
 				</ChecklistItem>
 				<ChecklistItem
 					done={hasCustomizedSettings}
@@ -197,9 +224,6 @@ export function SetupChecklist({
 					(optional, location adds weather to your games)
 				</ChecklistItem>
 				<HomeScreenChecklistItem />
-				<ChecklistItem done={false}>
-					Add goals and assists after your first game
-				</ChecklistItem>
 			</ul>
 			{hasTeammates ? null : (
 				<Button asChild>
