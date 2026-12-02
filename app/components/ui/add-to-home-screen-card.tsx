@@ -1,9 +1,10 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { HousePlus, X } from 'lucide-react'
+import { ChevronDown, HousePlus, X } from 'lucide-react'
 import mixpanel from 'mixpanel-browser'
 
 import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
+import { IosPageMenuIcon } from '~/components/ui/ios-page-menu-icon'
 import { IosShareIcon } from '~/components/ui/ios-share-icon'
 import {
 	getInstallPrompt,
@@ -93,18 +94,35 @@ export function AddToHomeScreenCard() {
 						Add to home screen
 					</Button>
 				) : (
-					<div className="space-y-1 text-sm">
-						<p>
-							<span className="font-medium">1.</span> Tap the share button{' '}
-							<IosShareIcon className="inline" /> at the bottom of Safari
-						</p>
-						<p>
-							<span className="font-medium">2.</span> Tap &ldquo;Add to Home
-							Screen&rdquo;
-						</p>
-					</div>
+					<IosAddToHomeScreenSteps />
 				)}
 			</AlertDescription>
 		</Alert>
+	)
+}
+
+// iOS has no install prompt API, so it gets instructions instead. Written
+// for iOS 26+, where Share moved into the page menu. On older iOS the menu
+// button isn't there, but Share already is, so step 2 still gets them there
+export function IosAddToHomeScreenSteps() {
+	return (
+		<div className="space-y-1 text-sm">
+			<p>
+				<span className="font-medium">1.</span> Tap the menu button{' '}
+				<IosPageMenuIcon className="inline" /> next to the address bar
+			</p>
+			<p>
+				<span className="font-medium">2.</span> Tap Share{' '}
+				<IosShareIcon className="inline" />
+			</p>
+			<p>
+				<span className="font-medium">3.</span> Tap View More{' '}
+				<ChevronDown className="inline size-4" />
+			</p>
+			<p>
+				<span className="font-medium">4.</span> Tap &ldquo;Add to Home
+				Screen&rdquo;
+			</p>
+		</div>
 	)
 }
