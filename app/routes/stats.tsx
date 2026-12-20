@@ -1,24 +1,25 @@
-import type { ActionFunctionArgs, MetaFunction } from '@remix-run/node'
+import type { ActionFunctionArgs } from '@remix-run/node'
 import { json } from '@remix-run/node'
-import { useLoaderData } from '@remix-run/react'
-import { statEntries, players, statEntrySchema, games } from '../schema'
-import { eq, inArray, and, isNotNull } from 'drizzle-orm'
+import {
+	statEntries,
+	players,
+	statEntrySchema,
+	games,
+	freeGameUses,
+} from '../schema'
+import { eq, inArray, and } from 'drizzle-orm'
 
 import { getDb } from '~/lib/getDb'
 import { authenticator, hasAccessToTeam } from '~/lib/auth.server'
 import { z, ZodError } from 'zod'
-import { canAddStatsToGame } from '~/lib/teamHasActiveSubscription'
+import {
+	withinCorrectionWindow,
+	hasPaidSubscription,
+	FREE_GAMES_LIMIT,
+} from '~/lib/teamHasActiveSubscription'
 import { oncePerGameStatTypes, statLabel } from '~/lib/stat-types'
-import { getGamesWithStatsCount } from '~/lib/getGamesWithStatsCount'
+import { getFreeGameIds } from '~/lib/getGamesWithStatsCount'
 import { mixpanelServer } from '~/lib/mixpanel.server'
-
-export const meta: MetaFunction = () => {
-	return [
-		{ title: 'Green Machine stats' },
-		{ name: 'description', content: 'Green Machine stats' },
-		{ name: 'robots', content: 'noindex' },
-	]
-}
 
 export async function action({ request }: ActionFunctionArgs) {
 	if (request.method.toLowerCase() !== 'post') {
@@ -111,47 +112,86 @@ export async function action({ request }: ActionFunctionArgs) {
 		throw new Response(null, { status: 403 })
 	}
 
-	// For simplicity, we'll check the first team (multi-team stat entries are rare)
-	const teamId = teamIds[0]
-
-	// Get team subscription
-	const teamSubscription = await db.query.teamSubscriptions.findFirst({
-		where: (ts, { eq }) => eq(ts.teamId, teamId),
-	})
-
-	// Get the gameId we're adding stats to
-	const targetGameId = newEntries[0]?.gameId ?? null
-
-	// Check if this game already has stats
-	let gameAlreadyHasStats = false
-	if (targetGameId) {
-		const existingStats = await db
-			.select({ id: statEntries.id })
-			.from(statEntries)
-			.where(
-				and(eq(statEntries.gameId, targetGameId), isNotNull(statEntries.gameId))
-			)
-			.limit(1)
-		gameAlreadyHasStats = existingStats.length > 0
+	// A save can only add stats for one team at a time. The dialog is per
+	// team; anything else is a crafted request
+	const newEntryTeamIds = [...new Set(newPlayerTeams.map((p) => p.teamId))]
+	if (newEntryTeamIds.length > 1) {
+		throw new Response('Stats for one team at a time', { status: 400 })
 	}
 
-	// Count games with stats for this team
-	const gamesWithStatsCount = await getGamesWithStatsCount(teamId)
+	const teamId = newEntryTeamIds[0] ?? teamIds[0]
 
-	// Check if team can add stats
-	// Taking stats away never costs a free game
+	// Every game a new stat points at must be this team's
+	const targetGameIds = [
+		...new Set(
+			newEntries.map((e) => e.gameId).filter((id): id is number => id != null)
+		),
+	]
+	const targetGames =
+		targetGameIds.length > 0
+			? await db
+					.select({
+						id: games.id,
+						teamId: games.teamId,
+						timestamp: games.timestamp,
+					})
+					.from(games)
+					.where(inArray(games.id, targetGameIds))
+			: []
 	if (
-		newEntries.length > 0 &&
-		!canAddStatsToGame(
-			teamSubscription,
-			gamesWithStatsCount,
-			gameAlreadyHasStats
-		)
+		targetGames.length !== targetGameIds.length ||
+		targetGames.some((g) => g.teamId !== teamId)
 	) {
+		throw new Response(null, { status: 403 })
+	}
+
+	const [teamSubscriptionRows, freeGameIds] = await Promise.all([
+		db.query.teamSubscriptions.findMany({
+			where: (ts, { eq }) => eq(ts.teamId, teamId),
+		}),
+		getFreeGameIds(teamId),
+	])
+	const isPaid = hasPaidSubscription(teamSubscriptionRows)
+
+	// Games this save would put stats on for the first time while unpaid. A
+	// stat with no gameId creates a new game, which takes a slot too
+	const createsGame = newEntries.some((e) => !e.gameId)
+	const newFreeGameIds = targetGameIds.filter((id) => !freeGameIds.has(id))
+	const freeGamesAfterSave =
+		freeGameIds.size + newFreeGameIds.length + (createsGame ? 1 : 0)
+
+	// Taking stats away never costs a free game
+	let blocked = false
+	let pastCorrectionWindow = false
+	if (newEntries.length > 0 && !isPaid) {
+		// A new game past the last free slot
+		if (
+			freeGamesAfterSave > FREE_GAMES_LIMIT &&
+			(createsGame || newFreeGameIds.length > 0)
+		) {
+			blocked = true
+		}
+		// With every free game used, stats can still go on those games, but
+		// only shortly after they were played. Otherwise one old game could
+		// keep tracking a whole season
+		if (!blocked && freeGameIds.size >= FREE_GAMES_LIMIT) {
+			pastCorrectionWindow = blocked = targetGames.some(
+				(g) => !g.timestamp || !withinCorrectionWindow(g.timestamp)
+			)
+		}
+	}
+
+	if (blocked) {
+		mixpanelServer.track('paywall hit', {
+			distinct_id: user.id,
+			'team id': teamId,
+			'free games used': freeGameIds.size,
+		})
 		return json(
 			{
-				error:
-					"You've tracked stats for 3 games, the max for free teams. Subscribe to track unlimited games.",
+				error: pastCorrectionWindow
+					? "Free teams can fix a game's stats for 7 days after it's played. Subscribe to track unlimited games."
+					: "You've tracked stats for 3 games, the max for free teams. Subscribe to track unlimited games.",
 				paywall: true,
 			},
 			{
@@ -210,7 +250,6 @@ export async function action({ request }: ActionFunctionArgs) {
 		let newGameId = null
 		if (newEntries.some((e) => !e.gameId)) {
 			const timestamp = newEntries[0].timestamp
-			const teamId = newPlayerTeams[0].teamId
 			const [game] = await tx
 				.insert(games)
 				.values({ teamId, timestamp })
@@ -229,6 +268,20 @@ export async function action({ request }: ActionFunctionArgs) {
 		if (newEntries.length > 0) {
 			await tx.insert(statEntries).values(newEntries)
 		}
+		// Unpaid teams use up a free slot for each game that gets stats.
+		// Recorded so deleting the stats later doesn't hand the slot back
+		if (!isPaid && newEntries.length > 0) {
+			const usedGameIds = [
+				...new Set(newEntries.map((e) => e.gameId as number)),
+			].filter((id) => !freeGameIds.has(id))
+			if (usedGameIds.length > 0) {
+				const createdAt = new Date().toISOString()
+				await tx
+					.insert(freeGameUses)
+					.values(usedGameIds.map((gameId) => ({ teamId, gameId, createdAt })))
+					.onConflictDoNothing()
+			}
+		}
 		return newGameId
 	})
 
@@ -246,49 +299,8 @@ export async function action({ request }: ActionFunctionArgs) {
 	return createdGameId
 }
 
+// This page used to list every stat entry of every team, with player names,
+// to anyone. Stats now live on each team's own page
 export async function loader() {
-	const db = getDb()
-
-	const stats = await db
-		.select({
-			id: statEntries.id,
-			player: players.name,
-			timestamp: statEntries.timestamp,
-			type: statEntries.type,
-		})
-		.from(statEntries)
-		.leftJoin(players, eq(players.id, statEntries.playerId))
-
-	return stats
-}
-
-export default function Index() {
-	const statEntries = useLoaderData<typeof loader>()
-
-	return (
-		<div className="max-w-[700px] mx-auto space-y-8 p-2">
-			<h1 className="text-3xl">Green Machine</h1>
-			<div className="golden-boot">
-				<h2 className="text-2xl mb-3">Stats</h2>
-				<table className="w-full">
-					<thead>
-						<tr>
-							<th>Date</th>
-							<th>Player</th>
-							<th>Type</th>
-						</tr>
-					</thead>
-					<tbody>
-						{statEntries.map((se) => (
-							<tr key={se.id}>
-								<td>{se.timestamp}</td>
-								<td>{se.player}</td>
-								<td>{se.type}</td>
-							</tr>
-						))}
-					</tbody>
-				</table>
-			</div>
-		</div>
-	)
+	throw new Response('Not found', { status: 404 })
 }

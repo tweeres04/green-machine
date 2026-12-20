@@ -8,19 +8,25 @@ TeamStats uses a freemium model where teams can add stats for up to **3 games fo
 
 ### What Counts as a "Game with Stats"
 
-A game counts toward the 3-game limit when it has **at least one stat entry** (goal or assist) associated with it via the `gameId` field in the `statEntries` table.
+A game counts toward the 3-game limit once stats have been added to it while the team was unpaid. Each such game is recorded in `free_game_uses`, and the count is the union of those rows and games that have stats today. Deleting stats never gives a slot back.
 
 ### What's Allowed (Free Teams)
 
 - ✅ Add stats to games 1, 2, and 3
 - ✅ Add multiple stats to the same game (doesn't count multiple times)
-- ✅ Add more stats to an existing game that already has stats
+- ✅ Add more stats to one of their free games, within 7 days of the game (corrections)
 - ✅ View all existing stats and game data
 - ✅ Share stats and game details
 
 ### What's Blocked (Free Teams at Limit)
 
 - ❌ Add stats to a 4th game (or any new game beyond the limit)
+- ❌ Add stats to a used free game more than 7 days after it was played
+- ❌ Move a used free game to a new date (beyond a fix within the 7-day window)
+
+### What Counts as Paid
+
+`active` and `trialing` subscriptions are paid. `past_due` stays paid for 7 days after the period ends while Stripe retries the card. `incomplete`, `incomplete_expired`, `paused`, `canceled` and `unpaid` are not. A team with several subscription rows (canceled, then resubscribed) is paid if any row is.
 
 ### What's Always Allowed (Subscribed Teams)
 
@@ -59,7 +65,7 @@ When a free team tries to add stats to a 4th game:
 | File | Purpose |
 |------|---------|
 | `app/lib/getGamesWithStatsCount.ts` | Count distinct games with stats for a team |
-| `app/lib/teamHasActiveSubscription.ts` | Add `FREE_GAMES_LIMIT` constant and `canAddStatsToGame()` helper |
+| `app/lib/teamHasActiveSubscription.ts` | `FREE_GAMES_LIMIT`, paid-status rules, correction window |
 | `app/routes/stats.tsx` | Enforce paywall when adding stats |
 | `app/routes/$teamSlug_.tsx` | Display trial status alert |
 | `app/components/ui/trial-status.tsx` | Trial status alert component |
@@ -77,15 +83,9 @@ Returns count of distinct games that have at least one stat entry for the team.
 // Where gameId is not null
 ```
 
-#### `canAddStatsToGame(subscription, gamesWithStatsCount, gameAlreadyHasStats): boolean`
+#### `hasPaidSubscription(subscriptions)` and `withinCorrectionWindow(timestamp)`
 
-Determines if a team can add stats to a game.
-
-**Logic:**
-1. If team has active subscription → always `true`
-2. If game already has stats → always `true` (adding to existing)
-3. If gamesWithStatsCount < 3 → `true` (under limit)
-4. Otherwise → `false` (over limit)
+The stats action (`app/routes/stats.tsx`) checks every game in the request: each must belong to the team, a new game past the third is refused, and once all free games are used only corrections within 7 days of the game go through. `PUT /games/:id` refuses moving a used free game to a new date for unpaid teams at the limit.
 
 ### Database Schema Reference
 
@@ -107,7 +107,8 @@ Determines if a team can add stats to a game.
 |----------|----------|
 | Adding stats with manual date entry | Creates a game (with timestamp only) and counts toward the limit |
 | Editing existing stats | Always allowed (no new games created) |
-| Deleting stats from a game | Doesn't reduce count (we don't "give back" free games) |
+| Deleting stats from a game | Doesn't reduce count (recorded in `free_game_uses`) |
+| Stats for another team's game id | Refused with 403 |
 | Team subscribes after hitting limit | Immediately unlocked, can add unlimited stats |
 | Legacy data (teams with >3 games but no subscription) | Currently all teams are subscribed, so not applicable |
 
@@ -125,3 +126,24 @@ When users click "Subscribe" from the trial status alert or paywall message:
 - Analytics: Track how many teams hit the free limit before subscribing
 - Consider showing "1 game remaining" earlier to encourage subscription
 - A/B test different messaging
+
+## Lifecycle Emails
+
+A daily job (`POST /jobs/lifecycle-emails`, `Authorization: Bearer $CRON_SECRET`) sends at most one email per team per run, each recorded in `lifecycle_emails` so it never goes twice:
+
+| Email | Sent when |
+|-------|-----------|
+| Paywall follow-up | Unpaid team that never subscribed, 2+ days after using its third free game |
+| Renewal reminder (season recap) | Active subscription renewing within 14 days |
+| Payment failed | Subscription is `past_due` |
+| Win-back | Last subscription canceled 7–60 days ago |
+
+Cron on the server, once a day:
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://teamstats.tweeres.com/jobs/lifecycle-emails
+```
+
+## Funnel Events (Mixpanel)
+
+`paywall hit`, `click subscribe`, `checkout canceled`, `New subscription`, `payment failed`, `renewed`, `subscription canceled`, `lifecycle email sent`.

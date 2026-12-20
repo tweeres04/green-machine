@@ -7,7 +7,9 @@ import sharp from 'sharp'
 import { Resvg } from '@resvg/resvg-js'
 import colors from 'tailwindcss/colors'
 
-import { Season, Team } from '~/schema'
+import { eq } from 'drizzle-orm'
+import { getDb } from '~/lib/getDb'
+import { Season, Team, teams } from '~/schema'
 
 const require = createRequire(import.meta.url)
 
@@ -29,22 +31,63 @@ export function teamPalette(team: Team) {
 	return colors[team.color as keyof typeof colors] as Record<string, string>
 }
 
-async function fetchLogoDataUri(teamId: number) {
-	const response = await fetch(
-		`https://files.tweeres.com/teamstats/teams/${teamId}/logo`
-	)
+async function rememberHasLogo(teamId: number, hasLogo: boolean) {
+	await getDb().update(teams).set({ hasLogo }).where(eq(teams.id, teamId))
+}
 
-	if (!response.ok) {
+const LOGO_FETCH_TIMEOUT_MS = 2_000
+// After the file server fails to answer, skip logos for a minute instead of
+// making every preview wait out the timeout again
+const LOGO_HOST_BACKOFF_MS = 60_000
+let logoHostDownUntil = 0
+
+// The logo is decoration: a slow, broken or unreachable file server must never
+// stop the preview image itself. Any failure renders without the logo
+async function fetchLogoDataUri(team: Team) {
+	if (team.hasLogo === false || Date.now() < logoHostDownUntil) {
+		return null
+	}
+	const teamId = team.id
+
+	let buffer: Buffer
+	try {
+		const response = await fetch(
+			`https://files.tweeres.com/teamstats/teams/${teamId}/logo`,
+			{ signal: AbortSignal.timeout(LOGO_FETCH_TIMEOUT_MS) }
+		)
+
+		if (response.status === 404 && team.hasLogo === null) {
+			// A team from before hasLogo existed, now known to have none
+			await rememberHasLogo(teamId, false)
+		}
+
+		if (!response.ok) {
+			return null
+		}
+
+		buffer = Buffer.from(await response.arrayBuffer())
+		if (team.hasLogo === null) {
+			await rememberHasLogo(teamId, true)
+		}
+	} catch (error) {
+		logoHostDownUntil = Date.now() + LOGO_HOST_BACKOFF_MS
+		console.error('Team logo fetch failed, rendering without it', error)
 		return null
 	}
 
-	const buffer = Buffer.from(await response.arrayBuffer())
-	// Normalize to a small png: logos are uploaded in whatever format the user
-	// picked (webp, progressive jpeg, 2048px pngs), and resvg can't draw webp
-	const png = await sharp(buffer)
-		.resize(160, 160, { fit: 'cover' })
-		.png()
-		.toBuffer()
+	let png: Buffer
+	try {
+		// Normalize to a small png: logos are uploaded in whatever format the
+		// user picked (webp, progressive jpeg, 2048px pngs), and resvg can't
+		// draw webp
+		png = await sharp(buffer)
+			.resize(160, 160, { fit: 'cover' })
+			.png()
+			.toBuffer()
+	} catch (error) {
+		console.error('Team logo could not be decoded, rendering without it', error)
+		return null
+	}
 
 	return `data:image/png;base64,${png.toString('base64')}`
 }
@@ -63,7 +106,7 @@ export async function renderTeamOgImage({
 	children: ReactNode
 }) {
 	const palette = teamPalette(team)
-	const logoDataUri = await fetchLogoDataUri(team.id)
+	const logoDataUri = await fetchLogoDataUri(team)
 
 	const svg = await satori(
 		<div

@@ -300,7 +300,7 @@ export async function loader({
 					},
 				},
 			},
-			subscription: true,
+			subscriptions: true,
 			seasons: {
 				orderBy: (seasons, { desc }) => [desc(seasons.startDate)],
 			},

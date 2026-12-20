@@ -5,6 +5,7 @@ import {
 	text,
 	real,
 	index,
+	uniqueIndex,
 } from 'drizzle-orm/sqlite-core'
 import { createInsertSchema } from 'drizzle-zod'
 import { z } from 'zod'
@@ -31,15 +32,19 @@ export const teams = sqliteTable('teams', {
 	// One of assistEmojiOptions / mvpEmojiOptions in ~/lib/stat-types
 	assistEmoji: text('assist_emoji').notNull().default('🎯'),
 	mvpEmoji: text('mvp_emoji').notNull().default('⭐'),
+	// Whether a logo is uploaded, so share images skip the file server for
+	// teams without one. Null means unknown (teams from before this column);
+	// the first share image finds out and fills it in
+	hasLogo: integer('has_logo', { mode: 'boolean' }).default(false),
 })
 
 export type Team = typeof teams.$inferSelect
 
-export const teamRelations = relations(teams, ({ many, one }) => ({
+export const teamRelations = relations(teams, ({ many }) => ({
 	players: many(players),
 	games: many(games),
 	teamsUsers: many(teamsUsers),
-	subscription: one(teamSubscriptions),
+	subscriptions: many(teamSubscriptions),
 	seasons: many(seasons),
 	userInviteRequests: many(userInviteRequests),
 }))
@@ -343,3 +348,47 @@ export const seasonsRelations = relations(seasons, ({ one }) => ({
 }))
 
 export type Season = typeof seasons.$inferSelect
+
+// Games that used one of an unpaid team's free slots. Kept separately from
+// stat_entries so deleting a game's stats doesn't hand the slot back
+export const freeGameUses = sqliteTable(
+	'free_game_uses',
+	{
+		id: integer('id').primaryKey({ autoIncrement: true }),
+		teamId: integer('team_id').notNull(),
+		gameId: integer('game_id').notNull(),
+		createdAt: text('created_at').notNull(),
+	},
+	(table) => ({
+		teamGameIdx: uniqueIndex('free_game_uses_team_game_idx').on(
+			table.teamId,
+			table.gameId
+		),
+	})
+)
+
+export type FreeGameUse = typeof freeGameUses.$inferSelect
+
+// One row per lifecycle email sent. The unique index is what makes the daily
+// job safe to run twice: the row is claimed before the email goes out
+export const lifecycleEmails = sqliteTable(
+	'lifecycle_emails',
+	{
+		id: integer('id').primaryKey({ autoIncrement: true }),
+		teamId: integer('team_id').notNull(),
+		kind: text('kind')
+			.$type<'paywall' | 'renewal' | 'payment_failed' | 'winback'>()
+			.notNull(),
+		// Distinguishes repeat sends of the same kind, e.g. one renewal
+		// reminder per billing period
+		key: text('key').notNull(),
+		sentAt: text('sent_at').notNull(),
+	},
+	(table) => ({
+		teamKindKeyIdx: uniqueIndex('lifecycle_emails_team_kind_key_idx').on(
+			table.teamId,
+			table.kind,
+			table.key
+		),
+	})
+)

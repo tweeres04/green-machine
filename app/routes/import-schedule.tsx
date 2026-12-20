@@ -1,47 +1,24 @@
 import { ActionFunction, json } from '@remix-run/node'
-import { lookup } from 'node:dns/promises'
-import { isIP } from 'node:net'
 
 import { authenticator } from '~/lib/auth.server'
+import { safeFetch, UnsafeUrlError } from '~/lib/safe-fetch.server'
 
 const MAX_PASTE_BYTES = 50_000
 const MAX_FETCH_BYTES = 500_000
 const FETCH_TIMEOUT_MS = 15_000
 
-function isPrivateIpv4(ip: string): boolean {
-	const parts = ip.split('.').map(Number)
-	if (parts.length !== 4 || parts.some(Number.isNaN)) return true
-	const [a, b] = parts
-	if (a === 10 || a === 127 || a === 0) return true
-	if (a === 169 && b === 254) return true
-	if (a === 172 && b >= 16 && b <= 31) return true
-	if (a === 192 && b === 168) return true
-	if (a === 100 && b >= 64 && b <= 127) return true
-	return false
-}
-
-function isPrivateIp(ip: string): boolean {
-	if (ip.startsWith('::ffff:')) return isPrivateIpv4(ip.slice(7))
-	if (isIP(ip) === 6) {
-		const lower = ip.toLowerCase()
-		return lower === '::' || lower === '::1' || /^f[cd]/.test(lower) || /^fe[89ab]/.test(lower)
-	}
-	return isPrivateIpv4(ip)
-}
-
 async function fetchSchedule(rawUrl: string): Promise<string> {
-	const url = new URL(rawUrl)
-	if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-		throw new Response('Invalid URL', { status: 400 })
+	let response: Response
+	try {
+		response = await safeFetch(rawUrl, {
+			signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+		})
+	} catch (error) {
+		if (error instanceof UnsafeUrlError) {
+			throw new Response('URL not allowed', { status: 400 })
+		}
+		throw error
 	}
-	const addresses = await lookup(url.hostname, { all: true })
-	if (addresses.length === 0 || addresses.some((a) => isPrivateIp(a.address))) {
-		throw new Response('URL not allowed', { status: 400 })
-	}
-
-	const response = await fetch(rawUrl, {
-		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-	})
 	if (!response.body) return ''
 
 	const chunks: Uint8Array[] = []

@@ -1,18 +1,18 @@
 import { getDb } from '~/lib/getDb'
+import { hasPaidSubscription } from '~/lib/teamHasActiveSubscription'
 
 export async function loader() {
 	const db = getDb()
 
 	const teams = await db.query.teams.findMany({
 		with: {
-			subscription: true,
+			subscriptions: true,
 		},
 	})
 
 	const teamsXml = teams
 		.map((t) =>
-			t.subscription?.subscriptionStatus === 'active' ||
-			t.subscription?.subscriptionStatus === 'trialing'
+			hasPaidSubscription(t.subscriptions)
 				? `	<url>
 		<loc>https://teamstats.tweeres.com/${t.slug}</loc>
 	</url>`

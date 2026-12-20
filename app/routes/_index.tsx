@@ -194,7 +194,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 								rsvps: true,
 							},
 						},
-						subscription: true,
+						subscriptions: true,
 					},
 				},
 				rsvps: true,

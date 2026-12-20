@@ -22,6 +22,7 @@ import { eq } from 'drizzle-orm'
 import { geocodeLocation } from '~/lib/weather-service'
 import { slugEquals } from '~/lib/team-slug.server'
 import { assistEmojiOptions, mvpEmojiOptions } from '~/lib/stat-types'
+import { currentSubscription } from '~/lib/teamHasActiveSubscription'
 
 export const meta: MetaFunction = ({ data }: MetaArgs) => {
 	const {
@@ -65,7 +66,7 @@ export async function loader({
 		db.query.teams.findFirst({
 			where: () => slugEquals(teamSlug),
 			with: {
-				subscription: true,
+				subscriptions: true,
 			},
 		}),
 		authenticator.isAuthenticated(request),
@@ -85,7 +86,11 @@ export async function loader({
 		throw new Response(null, { status: 401 })
 	}
 
-	return { team }
+	const { subscriptions, ...teamFields } = team
+	const subscriptionStatus =
+		currentSubscription(subscriptions)?.subscriptionStatus ?? null
+
+	return { team: teamFields, subscriptionStatus }
 }
 
 export const action: ActionFunction = async ({ request, params }) => {
@@ -246,7 +251,7 @@ export default function EditTeam() {
 		Math.random()
 	)
 
-	const { team } = useLoaderData<typeof loader>()
+	const { team, subscriptionStatus } = useLoaderData<typeof loader>()
 	const { id, slug, color } = team
 	const fetcher = useFetcher()
 
@@ -307,9 +312,7 @@ export default function EditTeam() {
 					</Button>
 				</nameFetcher.Form>
 				<h3 className="text-xl">Subscription status</h3>
-				{team.subscription
-					? upperFirst(team.subscription.subscriptionStatus)
-					: 'None'}
+				{subscriptionStatus ? upperFirst(subscriptionStatus) : 'None'}
 				<h3 className="text-xl">Team Color</h3>
 				<fetcher.Form
 					method="post"

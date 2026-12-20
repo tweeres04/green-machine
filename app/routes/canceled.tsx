@@ -1,6 +1,23 @@
+import { LoaderFunctionArgs } from '@remix-run/node'
 import { Link } from '@remix-run/react'
 import { Button } from '~/components/ui/button'
 import Nav from '~/components/ui/nav'
+import { authenticator } from '~/lib/auth.server'
+import { mixpanelServer } from '~/lib/mixpanel.server'
+
+export async function loader({ request }: LoaderFunctionArgs) {
+	const user = await authenticator.isAuthenticated(request)
+	const teamId = new URL(request.url).searchParams.get('team_id')
+
+	if (user) {
+		mixpanelServer.track('checkout canceled', {
+			distinct_id: user.id,
+			'team id': teamId ? Number(teamId) : undefined,
+		})
+	}
+
+	return null
+}
 
 export default function Canceled() {
 	return (

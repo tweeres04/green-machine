@@ -174,12 +174,14 @@ function GameForm({
 		game?.timestamp ?? formatISO(new Date())
 	).slice(0, 16) // Chop off offset
 	const saving = fetcher.state !== 'idle'
+	const saveError = (fetcher.data as { error?: string } | undefined)?.error
 
 	useEffect(() => {
-		if (fetcher.state === 'loading') {
+		// A refused save (the free-games paywall) keeps the form open to say why
+		if (fetcher.state === 'loading' && !saveError) {
 			closeModal()
 		}
-	}, [closeModal, fetcher.state])
+	}, [closeModal, fetcher.state, saveError])
 
 	return (
 		<fetcher.Form
@@ -188,6 +190,11 @@ function GameForm({
 		>
 			{game ? null : <input type="hidden" name="team_id" value={teamId} />}
 			<fieldset className="space-y-3" disabled={saving}>
+				{saveError ? (
+					<p className="text-sm text-destructive" role="alert">
+						{saveError}
+					</p>
+				) : null}
 				<div>
 					<label htmlFor="timestamp_input">Date and time</label>
 					<Input
@@ -869,7 +876,7 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 				},
 				orderBy: (players, { asc }) => asc(players.name),
 			},
-			subscription: true,
+			subscriptions: true,
 			seasons: true,
 		},
 	})

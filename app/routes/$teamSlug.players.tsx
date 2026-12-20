@@ -97,7 +97,7 @@ export async function loader({
 					},
 					orderBy: (players, { asc }) => [asc(players.name)],
 				},
-				subscription: true,
+				subscriptions: true,
 			},
 		}),
 		authenticator.isAuthenticated(request),

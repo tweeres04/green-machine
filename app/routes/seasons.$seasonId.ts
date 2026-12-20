@@ -46,7 +46,7 @@ export async function action({ params, request }: ActionFunctionArgs) {
 		with: {
 			team: {
 				with: {
-					subscription: true,
+					subscriptions: true,
 				},
 			},
 		},

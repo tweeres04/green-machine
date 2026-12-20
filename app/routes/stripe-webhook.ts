@@ -40,10 +40,8 @@ async function updateSubscription(subscription: Stripe.Subscription) {
 			periodEnd: subscription.current_period_end,
 			teamId: Number(teamId),
 		}
-		const [teamUser] = await Promise.all([
-			tx.query.teamsUsers.findFirst({
-				where: (teamsUsers, { eq }) => eq(teamsUsers.teamId, Number(teamId)),
-			}),
+		const [billingUserId] = await Promise.all([
+			billingUserIdFor(tx, Number(teamId), subscription.metadata.user_id),
 			tx
 				.insert(teamSubscriptions)
 				.values(teamSubscriptionValues)
@@ -53,14 +51,57 @@ async function updateSubscription(subscription: Stripe.Subscription) {
 				}),
 		])
 
-		invariant(teamUser, 'No team user found')
+		invariant(billingUserId, 'No team user found')
 
 		await tx
 			.update(users)
 			.set({
 				stripeCustomerId,
 			})
-			.where(eq(users.id, teamUser.userId))
+			.where(eq(users.id, billingUserId))
+	})
+}
+
+type Tx = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0]
+
+// The customer belongs to whoever paid. Checkout records the buyer in the
+// subscription metadata; older subscriptions without it fall back to the team
+// owner, then to any admin
+async function billingUserIdFor(
+	tx: Tx,
+	teamId: number,
+	metadataUserId: string | undefined
+): Promise<number | undefined> {
+	const admins = await tx.query.teamsUsers.findMany({
+		where: (teamsUsers, { eq }) => eq(teamsUsers.teamId, teamId),
+		with: { team: true },
+	})
+
+	const buyerId = Number(metadataUserId)
+	if (metadataUserId && admins.some((a) => a.userId === buyerId)) {
+		return buyerId
+	}
+
+	const ownerId = admins[0]?.team?.ownerId
+	if (ownerId && admins.some((a) => a.userId === ownerId)) {
+		return ownerId
+	}
+
+	return admins[0]?.userId
+}
+
+async function trackBillingEvent(
+	eventName: 'payment failed' | 'renewed' | 'subscription canceled',
+	subscription: Stripe.Subscription
+) {
+	const teamId = Number(subscription.metadata.team_id)
+	const userId = Number(subscription.metadata.user_id) || undefined
+	mixpanelServer.track(eventName, {
+		distinct_id: userId ?? `team-${teamId}`,
+		'team id': teamId,
+		'subscription id': subscription.id,
+		'subscription status': subscription.status,
+		ip: 0,
 	})
 }
 
@@ -186,6 +227,12 @@ export async function action({ request }: ActionFunctionArgs) {
 
 		await updateSubscription(subscription)
 
+		if (event.type === 'invoice.payment_failed') {
+			trackBillingEvent('payment failed', subscription)
+		} else if (invoice.billing_reason === 'subscription_cycle') {
+			trackBillingEvent('renewed', subscription)
+		}
+
 		return new Response()
 	}
 
@@ -203,6 +250,10 @@ export async function action({ request }: ActionFunctionArgs) {
 		}
 
 		await updateSubscription(subscription)
+
+		if (event.type === 'customer.subscription.deleted') {
+			trackBillingEvent('subscription canceled', subscription)
+		}
 
 		return new Response()
 	}

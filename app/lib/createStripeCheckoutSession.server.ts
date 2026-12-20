@@ -8,12 +8,16 @@ import invariant from 'tiny-invariant'
 export async function createStripeCheckoutSession({
 	teamId,
 	teamName,
+	userId,
 	stripeCustomerId,
 	origin,
 	plan = 'yearly',
 }: {
 	teamId: number
 	teamName: string
+	// The buyer. Saved in the subscription so the webhook can give this user
+	// the billing portal, not whichever admin happens to come first
+	userId: number
 	stripeCustomerId: string | null
 	origin: string
 	plan?: 'yearly' | 'lifetime'
@@ -37,14 +41,14 @@ export async function createStripeCheckoutSession({
 		plan === 'yearly'
 			? {
 					subscription_data: {
-						metadata: { team_id: teamId },
+						metadata: { team_id: teamId, user_id: userId },
 						description: teamName,
 					},
 			  }
 			: plan === 'lifetime'
 			? {
 					payment_intent_data: {
-						metadata: { team_id: teamId },
+						metadata: { team_id: teamId, user_id: userId },
 						description: teamName,
 					},
 			  }
@@ -61,7 +65,7 @@ export async function createStripeCheckoutSession({
 		mode,
 		...metadata,
 		success_url: `${origin}/thankyou?checkout_session_id={CHECKOUT_SESSION_ID}`,
-		cancel_url: `${origin}/canceled?checkout_session_id={CHECKOUT_SESSION_ID}`,
+		cancel_url: `${origin}/canceled?checkout_session_id={CHECKOUT_SESSION_ID}&team_id=${teamId}`,
 		automatic_tax: { enabled: true },
 		customer_update: stripeCustomerId
 			? {

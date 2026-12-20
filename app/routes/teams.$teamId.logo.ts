@@ -7,7 +7,9 @@ import {
 
 import * as Minio from 'minio'
 import invariant from 'tiny-invariant'
+import { eq } from 'drizzle-orm'
 import { getDb } from '~/lib/getDb'
+import { teams } from '~/schema'
 import { authenticator, hasAccessToTeam } from '~/lib/auth.server'
 
 invariant(process.env.MINIO_ACCESS_KEY, 'Missing MINIO_ACCESS_KEY')
@@ -45,6 +47,11 @@ async function handlePost(
 		}
 		throw err
 	}
+
+	await getDb()
+		.update(teams)
+		.set({ hasLogo: true })
+		.where(eq(teams.id, team.id))
 
 	return redirect(`/${team.slug}/settings`)
 }
@@ -86,6 +93,7 @@ export async function action({ params, request }: ActionFunctionArgs) {
 
 	if (request.method.toLowerCase() === 'delete') {
 		await minioClient.removeObject('teamstats', `teams/${team.id}/logo`)
+		await db.update(teams).set({ hasLogo: false }).where(eq(teams.id, team.id))
 		return new Response(null, { status: 204 })
 	}
 }
